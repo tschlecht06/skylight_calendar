@@ -251,6 +251,10 @@ _ALLOWED_EXTS = {
 # Every service accepts an optional frame_id; it's only required when more than
 # one frame is configured.
 _FRAME_ID_FIELD = {vol.Optional("frame_id"): vol.All(str, vol.Length(min=1))}
+
+# Skylight document IDs are numeric. Anything else is refused before it can
+# be interpolated into a request path (e.g. "1/../../other_frame").
+_NUMERIC_ID = vol.All(cv.string, vol.Match(r"^[0-9]+\Z"))
 _SUMMARY = vol.All(str, vol.Length(min=1))
 _POINTS = vol.All(vol.Coerce(int), vol.Range(min=0))
 
@@ -493,13 +497,13 @@ PLAN_MEAL_SCHEMA = vol.Schema(
     {
         vol.Required("date"): cv.date,
         vol.Required("meal_category_id"): cv.string,
-        vol.Optional("recipe_id"): cv.string,
+        vol.Optional("recipe_id"): _NUMERIC_ID,
         **_FRAME_ID_FIELD,
     }
 )
 
 ADD_RECIPE_TO_GROCERY_LIST_SCHEMA = vol.Schema(
-    {vol.Required("recipe_id"): cv.string, **_FRAME_ID_FIELD}
+    {vol.Required("recipe_id"): _NUMERIC_ID, **_FRAME_ID_FIELD}
 )
 
 GET_MEAL_CATEGORIES_SCHEMA = vol.Schema({**_FRAME_ID_FIELD})
@@ -518,7 +522,7 @@ GET_MEALS_SCHEMA = vol.Schema(
 
 UPDATE_RECIPE_SCHEMA = vol.Schema(
     {
-        vol.Required("recipe_id"): cv.string,
+        vol.Required("recipe_id"): _NUMERIC_ID,
         vol.Optional("summary"): _SUMMARY,
         vol.Optional("description"): cv.string,
         vol.Optional("meal_category_id"): cv.string,
@@ -527,12 +531,12 @@ UPDATE_RECIPE_SCHEMA = vol.Schema(
 )
 
 DELETE_RECIPE_SCHEMA = vol.Schema(
-    {vol.Required("recipe_id"): cv.string, **_FRAME_ID_FIELD}
+    {vol.Required("recipe_id"): _NUMERIC_ID, **_FRAME_ID_FIELD}
 )
 
 DELETE_MEAL_SCHEMA = vol.Schema(
     {
-        vol.Required("meal_id"): cv.string,
+        vol.Required("meal_id"): _NUMERIC_ID,
         vol.Optional("date"): cv.date,
         **_FRAME_ID_FIELD,
     }
