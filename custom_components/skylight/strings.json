@@ -449,7 +449,7 @@
     },
     "create_recipe": {
       "name": "Create recipe",
-      "description": "Add a recipe to the frame's meal planner.",
+      "description": "Add a recipe to the frame's meal planner. Returns the new recipe_id when called with a response.",
       "fields": {
         "summary": {
           "name": "Name",
@@ -461,7 +461,7 @@
         },
         "meal_category_id": {
           "name": "Meal slot ID",
-          "description": "Meal category ID (breakfast, lunch, dinner, snack) this recipe belongs to."
+          "description": "Meal slot ID (from get_meal_categories). Required: Skylight rejects recipes without a slot."
         },
         "frame_id": {
           "name": "Frame ID",
@@ -471,7 +471,7 @@
     },
     "plan_meal": {
       "name": "Plan meal",
-      "description": "Schedule a meal into a slot on a given day.",
+      "description": "Schedule a meal into a slot on a given day. Returns the new meal_id when called with a response.",
       "fields": {
         "date": {
           "name": "Date",
@@ -498,6 +498,106 @@
         "recipe_id": {
           "name": "Recipe ID",
           "description": "ID of the recipe whose ingredients should be added."
+        },
+        "frame_id": {
+          "name": "Frame ID",
+          "description": "Target frame ID. Only required when multiple Skylight frames are configured. When omitted, the single configured frame is used."
+        }
+      }
+    },
+    "get_meal_categories": {
+      "name": "Get meal slots",
+      "description": "List the frame's meal slots (Breakfast, Lunch, Dinner, Snack) with the IDs plan_meal needs.",
+      "fields": {
+        "frame_id": {
+          "name": "Frame ID",
+          "description": "Target frame ID. Only required when multiple Skylight frames are configured. When omitted, the single configured frame is used."
+        }
+      }
+    },
+    "get_recipes": {
+      "name": "Get recipes",
+      "description": "List recipes in the frame's meal planner with their IDs.",
+      "fields": {
+        "query": {
+          "name": "Search",
+          "description": "Only return recipes whose name contains this text."
+        },
+        "frame_id": {
+          "name": "Frame ID",
+          "description": "Target frame ID. Only required when multiple Skylight frames are configured. When omitted, the single configured frame is used."
+        }
+      }
+    },
+    "get_meals": {
+      "name": "Get planned meals",
+      "description": "List planned meals between two dates, with the IDs delete_meal needs.",
+      "fields": {
+        "start": {
+          "name": "Start date",
+          "description": "First day to include."
+        },
+        "end": {
+          "name": "End date",
+          "description": "Last day to include. Defaults to the start date."
+        },
+        "frame_id": {
+          "name": "Frame ID",
+          "description": "Target frame ID. Only required when multiple Skylight frames are configured. When omitted, the single configured frame is used."
+        }
+      }
+    },
+    "update_recipe": {
+      "name": "Update recipe",
+      "description": "Change a recipe's name, description or meal slot.",
+      "fields": {
+        "recipe_id": {
+          "name": "Recipe ID",
+          "description": "ID of the recipe to change."
+        },
+        "summary": {
+          "name": "Name",
+          "description": "New name of the recipe."
+        },
+        "description": {
+          "name": "Description",
+          "description": "New ingredients and notes."
+        },
+        "meal_category_id": {
+          "name": "Meal slot ID",
+          "description": "New meal category ID for the recipe."
+        },
+        "frame_id": {
+          "name": "Frame ID",
+          "description": "Target frame ID. Only required when multiple Skylight frames are configured. When omitted, the single configured frame is used."
+        }
+      }
+    },
+    "delete_recipe": {
+      "name": "Delete recipe",
+      "description": "Remove a recipe from the frame's meal planner.",
+      "fields": {
+        "recipe_id": {
+          "name": "Recipe ID",
+          "description": "ID of the recipe to remove."
+        },
+        "frame_id": {
+          "name": "Frame ID",
+          "description": "Target frame ID. Only required when multiple Skylight frames are configured. When omitted, the single configured frame is used."
+        }
+      }
+    },
+    "delete_meal": {
+      "name": "Delete planned meal",
+      "description": "Remove one day of a planned meal from the meal planner.",
+      "fields": {
+        "meal_id": {
+          "name": "Meal ID",
+          "description": "ID of the planned meal, from get_meals or plan_meal."
+        },
+        "date": {
+          "name": "Date",
+          "description": "Day of the meal to delete. Optional for a one-off meal; required for a repeating one."
         },
         "frame_id": {
           "name": "Frame ID",

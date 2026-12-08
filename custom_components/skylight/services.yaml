@@ -580,8 +580,9 @@ create_recipe:
     meal_category_id:
       name: Meal slot ID
       description: >-
-        Meal category ID (breakfast, lunch, dinner, snack) this recipe belongs
-        to.
+        Meal slot ID (from get_meal_categories). Required: Skylight rejects
+        recipes without a slot.
+      required: true
       example: "9115872"
       selector:
         text: {}
@@ -625,4 +626,106 @@ add_recipe_to_grocery_list:
       example: "1234567"
       selector:
         text: {}
+    frame_id: *frame_id
+
+get_meal_categories:
+  name: Get meal slots
+  description: >-
+    List the frame's meal slots (Breakfast, Lunch, Dinner, Snack) with the IDs
+    plan_meal needs.
+  fields:
+    frame_id: *frame_id
+
+get_recipes:
+  name: Get recipes
+  description: List recipes in the frame's meal planner with their IDs.
+  fields:
+    query:
+      name: Search
+      description: Only return recipes whose name contains this text.
+      example: bolognese
+      selector:
+        text: {}
+    frame_id: *frame_id
+
+get_meals:
+  name: Get planned meals
+  description: List planned meals between two dates, with the IDs delete_meal needs.
+  fields:
+    start:
+      name: Start date
+      description: First day to include.
+      required: true
+      example: "2026-09-01"
+      selector:
+        date: {}
+    end:
+      name: End date
+      description: Last day to include. Defaults to the start date.
+      example: "2026-09-07"
+      selector:
+        date: {}
+    frame_id: *frame_id
+
+update_recipe:
+  name: Update recipe
+  description: Change a recipe's name, description or meal slot.
+  fields:
+    recipe_id:
+      name: Recipe ID
+      description: ID of the recipe to change.
+      required: true
+      example: "1234567"
+      selector:
+        text: {}
+    summary:
+      name: Name
+      description: New name of the recipe.
+      selector:
+        text: {}
+    description:
+      name: Description
+      description: New ingredients and notes.
+      selector:
+        text:
+          multiline: true
+    meal_category_id:
+      name: Meal slot ID
+      description: New meal category ID for the recipe.
+      selector:
+        text: {}
+    frame_id: *frame_id
+
+delete_recipe:
+  name: Delete recipe
+  description: Remove a recipe from the frame's meal planner.
+  fields:
+    recipe_id:
+      name: Recipe ID
+      description: ID of the recipe to remove.
+      required: true
+      example: "1234567"
+      selector:
+        text: {}
+    frame_id: *frame_id
+
+delete_meal:
+  name: Delete planned meal
+  description: Remove one day of a planned meal from the meal planner.
+  fields:
+    meal_id:
+      name: Meal ID
+      description: ID of the planned meal, from get_meals or plan_meal.
+      required: true
+      example: "1234567"
+      selector:
+        text: {}
+    date:
+      name: Date
+      description: >-
+        Day of the meal to delete. Optional for a one-off meal; required for a
+        repeating one.
+      example: "2026-09-01"
+      selector:
+        date: {}
     frame_id: *frame_id

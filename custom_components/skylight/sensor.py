@@ -275,6 +275,17 @@ def _meal_scheduled_for_today(attrs: dict, today: str) -> bool:
     return isinstance(when, str) and when.startswith(today)
 
 
+def _meal_slot_label(m: dict, cats: dict[str, dict]) -> str:
+    """Slot name of a meal (Breakfast, Lunch, ...).
+
+    Meal category IDs are per-frame, so match on the label the API includes;
+    MEAL_CATEGORY_NAMES is only a fallback for replies without ``included``.
+    """
+    cat_id = _meal_category_id(m) or ""
+    label = (cats.get(cat_id) or {}).get("attributes", {}).get("label")
+    return label or MEAL_CATEGORY_NAMES.get(cat_id, "Other")
+
+
 def _meal_category_id(m: dict) -> str | None:
     rel = (m.get("relationships", {}) or {}).get("meal_category", {}) or {}
     data = rel.get("data") or {}
@@ -449,8 +460,7 @@ class SkylightMealsTodaySensor(_SkylightBaseSensor):
         cats, recipes = _meal_included_maps(self.coordinator.data or {})
         by_slot: dict[str, int] = {name: 0 for name in MEAL_CATEGORY_NAMES.values()}
         for m in meals:
-            cat_id = _meal_category_id(m)
-            slot = MEAL_CATEGORY_NAMES.get(cat_id or "", "Other")
+            slot = _meal_slot_label(m, cats)
             by_slot[slot] = by_slot.get(slot, 0) + 1
         return {
             "meals": [_enrich_meal(m, cats, recipes) for m in meals],
@@ -472,12 +482,13 @@ class SkylightMealSlotSensor(_SkylightBaseSensor):
 
     def _slot_meals(self) -> list[dict]:
         today = dt_util.now().date().isoformat()
+        cats, _ = _meal_included_maps(self.coordinator.data or {})
         out = []
         for m in _meal_entries(self.coordinator.data or {}):
             attrs = m.get("attributes", {}) if isinstance(m, dict) else {}
             if not _meal_scheduled_for_today(attrs, today):
                 continue
-            if _meal_category_id(m) != self._category_id:
+            if _meal_slot_label(m, cats) != self._slot_label:
                 continue
             out.append(m)
         return out

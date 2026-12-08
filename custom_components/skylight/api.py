@@ -832,6 +832,18 @@ class SkylightAPI:
             "POST", f"/api/frames/{frame_id}/meals/sittings", json_body=body
         )
 
+    async def delete_meal_sitting_instance(
+        self, frame_id: str, sitting_id: str, date: str
+    ) -> Any:
+        """Remove one day's occurrence of a planned meal (sitting).
+
+        Sittings are deleted per instance; a bare DELETE on the sitting 404s.
+        """
+        return await self._request(
+            "DELETE",
+            f"/api/frames/{frame_id}/meals/sittings/{sitting_id}/instances/{date}",
+        )
+
     async def get_reward_points(self, frame_id: str) -> dict:
         return await self._request("GET", f"/api/frames/{frame_id}/reward_points")
 

@@ -234,6 +234,12 @@ SERVICE_REDEEM_REWARD = "redeem_reward"
 SERVICE_CREATE_RECIPE = "create_recipe"
 SERVICE_PLAN_MEAL = "plan_meal"
 SERVICE_ADD_RECIPE_TO_GROCERY_LIST = "add_recipe_to_grocery_list"
+SERVICE_GET_MEAL_CATEGORIES = "get_meal_categories"
+SERVICE_GET_RECIPES = "get_recipes"
+SERVICE_GET_MEALS = "get_meals"
+SERVICE_UPDATE_RECIPE = "update_recipe"
+SERVICE_DELETE_RECIPE = "delete_recipe"
+SERVICE_DELETE_MEAL = "delete_meal"
 
 _ALLOWED_EXTS = {
     # images
@@ -477,7 +483,8 @@ CREATE_RECIPE_SCHEMA = vol.Schema(
     {
         vol.Required("summary"): _SUMMARY,
         vol.Optional("description"): cv.string,
-        vol.Optional("meal_category_id"): cv.string,
+        # Skylight rejects recipes without a slot ("categoryless recipes").
+        vol.Required("meal_category_id"): cv.string,
         **_FRAME_ID_FIELD,
     }
 )
@@ -493,6 +500,42 @@ PLAN_MEAL_SCHEMA = vol.Schema(
 
 ADD_RECIPE_TO_GROCERY_LIST_SCHEMA = vol.Schema(
     {vol.Required("recipe_id"): cv.string, **_FRAME_ID_FIELD}
+)
+
+GET_MEAL_CATEGORIES_SCHEMA = vol.Schema({**_FRAME_ID_FIELD})
+
+GET_RECIPES_SCHEMA = vol.Schema(
+    {vol.Optional("query"): cv.string, **_FRAME_ID_FIELD}
+)
+
+GET_MEALS_SCHEMA = vol.Schema(
+    {
+        vol.Required("start"): cv.date,
+        vol.Optional("end"): cv.date,
+        **_FRAME_ID_FIELD,
+    }
+)
+
+UPDATE_RECIPE_SCHEMA = vol.Schema(
+    {
+        vol.Required("recipe_id"): cv.string,
+        vol.Optional("summary"): _SUMMARY,
+        vol.Optional("description"): cv.string,
+        vol.Optional("meal_category_id"): cv.string,
+        **_FRAME_ID_FIELD,
+    }
+)
+
+DELETE_RECIPE_SCHEMA = vol.Schema(
+    {vol.Required("recipe_id"): cv.string, **_FRAME_ID_FIELD}
+)
+
+DELETE_MEAL_SCHEMA = vol.Schema(
+    {
+        vol.Required("meal_id"): cv.string,
+        vol.Optional("date"): cv.date,
+        **_FRAME_ID_FIELD,
+    }
 )
 
 
@@ -525,7 +568,7 @@ def _resolve_entry(hass: HomeAssistant, target_frame: str | None) -> dict:
 # dispatcher in _make_write_handler owns entry resolution, error translation and
 # the follow-up coordinator refresh, so these stay one call each.
 
-ServiceAction = Callable[[SkylightAPI, str, Mapping[str, Any]], Awaitable[None]]
+ServiceAction = Callable[[SkylightAPI, str, Mapping[str, Any]], Awaitable[dict | None]]
 
 
 async def _resolve_assignees(
@@ -921,22 +964,180 @@ async def _redeem_reward(api: SkylightAPI, frame_id: str, data: Mapping[str, Any
     await api.redeem_reward(frame_id, data["reward_id"], data.get("category_id"))
 
 
-async def _create_recipe(api: SkylightAPI, frame_id: str, data: Mapping[str, Any]) -> None:
-    await api.create_recipe(
+def _doc_id(resp: Any) -> str | None:
+    """ID of a created document, whether the reply is plain JSON or JSON:API."""
+    if isinstance(resp, list):
+        resp = resp[0] if len(resp) == 1 else None
+    if not isinstance(resp, dict):
+        return None
+    data = resp.get("data")
+    if isinstance(data, list) and len(data) == 1:
+        data = data[0]
+    doc = data if isinstance(data, dict) else resp
+    ident = doc.get("id")
+    return str(ident) if ident is not None else None
+
+
+def _doc_list(resp: Any) -> list[dict]:
+    """The document list of a reply, whether plain JSON or JSON:API."""
+    if isinstance(resp, list):
+        return [d for d in resp if isinstance(d, dict)]
+    if isinstance(resp, dict) and isinstance(resp.get("data"), list):
+        return [d for d in resp["data"] if isinstance(d, dict)]
+    return []
+
+
+def _rel_id(doc: dict, name: str) -> str | None:
+    rel = ((doc.get("relationships") or {}).get(name) or {}).get("data") or {}
+    ident = rel.get("id") if isinstance(rel, dict) else None
+    if ident is None:
+        ident = (doc.get("attributes") or {}).get(f"{name}_id", doc.get(f"{name}_id"))
+    return str(ident) if ident is not None else None
+
+
+def _attrs(doc: dict) -> dict:
+    return doc.get("attributes") if isinstance(doc.get("attributes"), dict) else doc
+
+
+async def _get_meal_categories(
+    api: SkylightAPI, frame_id: str, data: Mapping[str, Any]
+) -> dict:
+    """Meal slots with their frame-specific IDs (needed by plan_meal)."""
+    resp = await api.get_meal_categories(frame_id)
+    return {
+        "categories": [
+            {"id": str(d.get("id")), "label": _attrs(d).get("label")}
+            for d in _doc_list(resp)
+        ]
+    }
+
+
+async def _get_recipes(api: SkylightAPI, frame_id: str, data: Mapping[str, Any]) -> dict:
+    """Recipes in the frame's meal planner, with their IDs."""
+    query = (data.get("query") or "").casefold()
+    recipes = []
+    for d in _doc_list(await api.get_recipes(frame_id)):
+        a = _attrs(d)
+        summary = a.get("summary") or ""
+        if query and query not in summary.casefold():
+            continue
+        recipes.append(
+            {
+                "id": str(d.get("id")),
+                "summary": summary,
+                "description": a.get("description"),
+                "meal_category_id": _rel_id(d, "meal_category"),
+            }
+        )
+    return {"recipes": recipes}
+
+
+async def _get_meals(api: SkylightAPI, frame_id: str, data: Mapping[str, Any]) -> dict:
+    """Planned meals (sittings) between start and end, inclusive, with IDs."""
+    start: date = data["start"]
+    end: date = data.get("end") or start
+    if end < start:
+        raise HomeAssistantError("end must be on or after start")
+    resp = await api.get_meals(
+        frame_id, start.isoformat(), (end + timedelta(days=1)).isoformat()
+    )
+    included = resp.get("included", []) if isinstance(resp, dict) else []
+    labels = {
+        str(i.get("id")): _attrs(i).get("label")
+        for i in included or []
+        if i.get("type") == "meal_category"
+    }
+    titles = {
+        str(i.get("id")): _attrs(i).get("summary")
+        for i in included or []
+        if i.get("type") == "meal_recipe"
+    }
+    meals = []
+    for d in _doc_list(resp):
+        a = _attrs(d)
+        cat_id = _rel_id(d, "meal_category")
+        recipe_id = _rel_id(d, "meal_recipe")
+        meals.append(
+            {
+                "id": str(d.get("id")),
+                "date": a.get("date") or ((a.get("instances") or [None])[0]),
+                "instances": a.get("instances"),
+                "recurring": a.get("recurring"),
+                "meal_category_id": cat_id,
+                "category": labels.get(cat_id or ""),
+                "recipe_id": recipe_id,
+                "recipe": titles.get(recipe_id or "") or a.get("summary"),
+                "note": a.get("note"),
+            }
+        )
+    return {"meals": meals}
+
+
+async def _create_recipe(api: SkylightAPI, frame_id: str, data: Mapping[str, Any]) -> dict:
+    resp = await api.create_recipe(
         frame_id,
         summary=data["summary"],
         description=data.get("description"),
         meal_category_id=data.get("meal_category_id"),
     )
+    return {"recipe_id": _doc_id(resp)}
 
 
-async def _plan_meal(api: SkylightAPI, frame_id: str, data: Mapping[str, Any]) -> None:
-    await api.create_meal_sitting(
+async def _plan_meal(api: SkylightAPI, frame_id: str, data: Mapping[str, Any]) -> dict:
+    resp = await api.create_meal_sitting(
         frame_id,
         date=data["date"].isoformat(),
         meal_category_id=data["meal_category_id"],
         recipe_id=data.get("recipe_id"),
     )
+    meal_id = _doc_id(resp)
+    if meal_id is None:
+        # The sitting endpoint's reply carries no usable ID: find the new
+        # sitting by date + slot + recipe. Newest wins if there are several.
+        day: date = data["date"]
+        listed = await _get_meals(api, frame_id, {"start": day, "end": day})
+        matches = [
+            m["id"]
+            for m in listed["meals"]
+            if m["meal_category_id"] == str(data["meal_category_id"])
+            and m["recipe_id"] == (str(data["recipe_id"]) if data.get("recipe_id") else None)
+        ]
+        meal_id = max(matches, key=lambda i: int(i) if i.isdigit() else 0) if matches else None
+    return {"meal_id": meal_id}
+
+
+async def _update_recipe(api: SkylightAPI, frame_id: str, data: Mapping[str, Any]) -> None:
+    attributes = {
+        k: data[k] for k in ("summary", "description", "meal_category_id") if k in data
+    }
+    if not attributes:
+        raise HomeAssistantError("update_recipe needs at least one field to change")
+    await api.update_recipe(frame_id, data["recipe_id"], attributes)
+
+
+async def _delete_recipe(api: SkylightAPI, frame_id: str, data: Mapping[str, Any]) -> None:
+    await api.delete_recipe(frame_id, data["recipe_id"])
+
+
+async def _delete_meal(api: SkylightAPI, frame_id: str, data: Mapping[str, Any]) -> None:
+    """Delete one day of a planned meal. ``date`` may be omitted for a one-off
+    meal; it is then looked up within the next year."""
+    day: date | None = data.get("date")
+    if day is None:
+        today = dt_util.now().date()
+        listed = await _get_meals(
+            api, frame_id, {"start": today - timedelta(days=31), "end": today + timedelta(days=366)}
+        )
+        meal = next((m for m in listed["meals"] if m["id"] == str(data["meal_id"])), None)
+        if meal is None:
+            raise HomeAssistantError(f"No planned meal {data['meal_id']} found; pass date")
+        instances = meal.get("instances") or ([meal["date"]] if meal.get("date") else [])
+        if meal.get("recurring") or len(instances) != 1:
+            raise HomeAssistantError(
+                f"Meal {data['meal_id']} repeats; pass the date of the day to delete"
+            )
+        day = date.fromisoformat(str(instances[0])[:10])
+    await api.delete_meal_sitting_instance(frame_id, data["meal_id"], day.isoformat())
 
 
 async def _add_recipe_to_grocery(
@@ -967,6 +1168,19 @@ _WRITE_SERVICES: tuple[tuple[str, vol.Schema, str, ServiceAction], ...] = (
         "lists_coordinator",
         _add_recipe_to_grocery,
     ),
+    (SERVICE_UPDATE_RECIPE, UPDATE_RECIPE_SCHEMA, "sensor_coordinator", _update_recipe),
+    (SERVICE_DELETE_RECIPE, DELETE_RECIPE_SCHEMA, "sensor_coordinator", _delete_recipe),
+    (SERVICE_DELETE_MEAL, DELETE_MEAL_SCHEMA, "sensor_coordinator", _delete_meal),
+)
+
+# Write services that also return the created document's ID when asked.
+_RESPONSE_WRITES = frozenset({SERVICE_CREATE_RECIPE, SERVICE_PLAN_MEAL})
+
+# Read-only services: (name, schema, action), each returning a response.
+_READ_SERVICES: tuple[tuple[str, vol.Schema, ServiceAction], ...] = (
+    (SERVICE_GET_MEAL_CATEGORIES, GET_MEAL_CATEGORIES_SCHEMA, _get_meal_categories),
+    (SERVICE_GET_RECIPES, GET_RECIPES_SCHEMA, _get_recipes),
+    (SERVICE_GET_MEALS, GET_MEALS_SCHEMA, _get_meals),
 )
 
 _ALL_SERVICES = (
@@ -974,6 +1188,7 @@ _ALL_SERVICES = (
     SERVICE_GET_EVENTS,
     SERVICE_GET_REWARDS,
     *(name for name, *_ in _WRITE_SERVICES),
+    *(name for name, *_ in _READ_SERVICES),
 )
 
 
@@ -1010,11 +1225,12 @@ def _make_write_handler(
 ):
     """Wrap a service action with entry resolution, error mapping and a refresh."""
 
-    async def _handler(call: ServiceCall) -> None:
+    async def _handler(call: ServiceCall) -> ServiceResponse:
         entry_data = _resolve_entry(hass, call.data.get("frame_id"))
         await _async_authorize_frame_write(hass, call, entry_data["frame_id"])
+        result = None
         try:
-            await action(entry_data["api"], entry_data["frame_id"], call.data)
+            result = await action(entry_data["api"], entry_data["frame_id"], call.data)
         except (SkylightAPIError, SkylightAuthError) as err:
             raise_write_error(
                 err,
@@ -1024,6 +1240,25 @@ def _make_write_handler(
         coordinator = entry_data.get(coordinator_key)
         if coordinator is not None:
             await coordinator.async_request_refresh()
+        return result if call.return_response else None
+
+    return _handler
+
+
+def _make_read_handler(hass: HomeAssistant, action: ServiceAction):
+    """Wrap a read-only action with entry resolution and error mapping."""
+
+    async def _handler(call: ServiceCall) -> ServiceResponse:
+        entry_data = _resolve_entry(hass, call.data.get("frame_id"))
+        await _async_authorize_frame_write(hass, call, entry_data["frame_id"])
+        try:
+            return await action(entry_data["api"], entry_data["frame_id"], call.data)
+        except (SkylightAPIError, SkylightAuthError) as err:
+            raise_write_error(
+                err,
+                auth_action=f"calling skylight.{call.service}",
+                api_message=f"Skylight rejected {DOMAIN}.{call.service}: {err}",
+            )
 
     return _handler
 
@@ -1110,6 +1345,20 @@ def _async_register_services(hass: HomeAssistant) -> None:
             name,
             _make_write_handler(hass, coordinator_key, action),
             schema=schema,
+            supports_response=(
+                SupportsResponse.OPTIONAL
+                if name in _RESPONSE_WRITES
+                else SupportsResponse.NONE
+            ),
+        )
+
+    for name, schema, action in _READ_SERVICES:
+        hass.services.async_register(
+            DOMAIN,
+            name,
+            _make_read_handler(hass, action),
+            schema=schema,
+            supports_response=SupportsResponse.ONLY,
         )
 
     async def _handle_get_events(call: ServiceCall) -> ServiceResponse:
